@@ -249,10 +249,19 @@ def release_notes(p, limit=6):
     return ""
 
 
+def remote_info(p, *flags, cached=False):
+    """`flatpak remote-info` text; a remote in both installations is ambiguous, so ask each."""
+    scopes = [scope_args(p.scope)] if p.installed else [[s] for s in SCOPES]
+    for scope in scopes:
+        rc, out = flatpak("remote-info", *scope, *flags, *(["--cached"] if cached else []),
+                          p.origin, p.ref)
+        if rc == 0 and out.strip():
+            return out
+    return ""
+
+
 def commit_log(p):
-    scope = scope_args(p.scope) if p.installed else []
-    _rc, out = flatpak("remote-info", "--log", *scope, p.origin, p.ref)
-    return out
+    return remote_info(p, "--log")
 
 
 def detail_text(p, idx):
@@ -262,20 +271,14 @@ def detail_text(p, idx):
         return (text or commit_log(p)).strip() or TAB_EMPTY[idx]
     if p.installed:
         flags = ([], ["--show-permissions"], ["--show-metadata"])[idx]
-        _rc, text = flatpak("info", *scope_args(p.scope), f"--arch={p.arch}", *flags,
-                            p.id, p.branch)
+        _rc, text = flatpak("info", *scope_args(p.scope), *flags, p.ref)  # info has no --arch
         if idx == 1:  # what the user changed, e.g. with Flatseal
             _rc, over = flatpak("override", "--show", "--user", p.id)
             if over.strip():
                 text = f"{text.strip()}\n{OVERRIDES_MARK}\n{over}"
     else:  # not installed: ask the remote (local metadata first, then the network)
         flags = [] if idx == 0 else ["--show-metadata"]
-        text = ""
-        for extra in (["--cached"], []):
-            rc, out = flatpak("remote-info", *flags, *extra, p.origin, p.ref)
-            if rc == 0 and out.strip():
-                text = out
-                break
+        text = remote_info(p, *flags, cached=True) or remote_info(p, *flags)
         if idx == 1:
             text = permissions_from_metadata(text)
     return text.strip() or TAB_EMPTY[idx]

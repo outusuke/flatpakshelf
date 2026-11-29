@@ -235,21 +235,32 @@ def write_data_cache(sizes):
         pass
 
 
+def tag_kinds(rows, app_out):
+    """Give each row's ref column its app/ or runtime/ prefix; newer flatpak prints neither."""
+    app_refs = {ln.strip().removeprefix("app/") for ln in app_out.splitlines()}
+    for row in rows:
+        bare = row[0].removeprefix("app/").removeprefix("runtime/")
+        row[0] = ("app/" if bare in app_refs else "runtime/") + bare
+    return rows
+
+
 def list_installed():
     _rc, out = flatpak("list", "--columns=" + ",".join(LIST_COLS))
-    return parse_rows(out, len(LIST_COLS))
+    _rc, apps = flatpak("list", "--app", "--columns=ref")
+    return tag_kinds(parse_rows(out, len(LIST_COLS)), apps)
 
 
 def list_remote(scope, cached):
     """Everything the configured remotes of one scope offer."""
     args = ["remote-ls", scope, "--columns=" + ",".join(REMOTE_COLS)]
+    app_args = ["remote-ls", scope, "--app", "--columns=ref"]
     if cached:  # local metadata only; fall back to a normal call if that gives nothing
         rc, out = flatpak(*args, "--cached")
         rows = parse_rows(out, len(REMOTE_COLS))
         if rc == 0 and rows:
-            return rows
+            return tag_kinds(rows, flatpak(*app_args, "--cached")[1])
     _rc, out = flatpak(*args)
-    return parse_rows(out, len(REMOTE_COLS))
+    return tag_kinds(parse_rows(out, len(REMOTE_COLS)), flatpak(*app_args)[1])
 
 
 def mask_patterns(scope):
@@ -330,13 +341,24 @@ def enabled_remote_names(scope):
     return [r[1] for r in parse_remotes(out, scope) if r[4]]
 
 
-def list_updates(scope):
-    """(id, arch, branch) of every installed ref in one scope that has an update."""
+def _updates_from_cli(scope):
     found = set()
     for remote in enabled_remote_names(scope):  # one broken remote makes remote-ls fail for the whole scope
-        _rc, out = flatpak("remote-ls", scope, remote, "--updates",
+        _rc, out = flatpak("remote-ls", scope, remote, "--updates", "--all",
                            "--columns=ref,application,branch,arch,origin")
         found |= {(i, a, b) for _ref, i, b, a, _o in parse_rows(out, 5)}
+    return found
+
+
+def list_updates(scope):
+    """(id, arch, branch) of every installed ref in one scope that has an update."""
+    try:  # remote-ls --updates hides .Locale extensions that flatpak update still pulls
+        inst = Flatpak.Installation.new_user(None) if scope == "--user" \
+            else Flatpak.Installation.new_system(None)
+        found = {(r.get_name(), r.get_arch(), r.get_branch())
+                 for r in inst.list_installed_refs_for_update(None)}
+    except GLib.Error:
+        found = _updates_from_cli(scope)
     masks = mask_patterns(scope)  # remote-ls ignores masks, flatpak update skips them
     return {t for t in found if not is_masked(masks, *t)}
 
@@ -774,10 +796,19 @@ def release_notes(p, limit=6):
     return ""
 
 
+def remote_info(p, *flags, cached=False):
+    """`flatpak remote-info` text; a remote in both installations is ambiguous, so ask each."""
+    scopes = [scope_args(p.scope)] if p.installed else [[s] for s in SCOPES]
+    for scope in scopes:
+        rc, out = flatpak("remote-info", *scope, *flags, *(["--cached"] if cached else []),
+                          p.origin, p.ref)
+        if rc == 0 and out.strip():
+            return out
+    return ""
+
+
 def commit_log(p):
-    scope = scope_args(p.scope) if p.installed else []
-    _rc, out = flatpak("remote-info", "--log", *scope, p.origin, p.ref)
-    return out
+    return remote_info(p, "--log")
 
 
 def detail_text(p, idx):
@@ -787,20 +818,14 @@ def detail_text(p, idx):
         return (text or commit_log(p)).strip() or TAB_EMPTY[idx]
     if p.installed:
         flags = ([], ["--show-permissions"], ["--show-metadata"])[idx]
-        _rc, text = flatpak("info", *scope_args(p.scope), f"--arch={p.arch}", *flags,
-                            p.id, p.branch)
+        _rc, text = flatpak("info", *scope_args(p.scope), *flags, p.ref)  # info has no --arch
         if idx == 1:  # what the user changed, e.g. with Flatseal
             _rc, over = flatpak("override", "--show", "--user", p.id)
             if over.strip():
                 text = f"{text.strip()}\n{OVERRIDES_MARK}\n{over}"
     else:  # not installed: ask the remote (local metadata first, then the network)
         flags = [] if idx == 0 else ["--show-metadata"]
-        text = ""
-        for extra in (["--cached"], []):
-            rc, out = flatpak("remote-info", *flags, *extra, p.origin, p.ref)
-            if rc == 0 and out.strip():
-                text = out
-                break
+        text = remote_info(p, *flags, cached=True) or remote_info(p, *flags)
         if idx == 1:
             text = permissions_from_metadata(text)
     return text.strip() or TAB_EMPTY[idx]
