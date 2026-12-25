@@ -455,9 +455,9 @@ class Win(DetailsMixin, Adw.ApplicationWindow):
         pkgs = [p for p in self.selected() if p.installed]
         if not pkgs:
             return
-        check = Gtk.CheckButton(label="Also delete app data (~/.var/app)")
+        check = Gtk.CheckButton(label="Also move app data (~/.var/app) to Trash")
         dlg = Adw.AlertDialog(heading=f"Uninstall {plural(len(pkgs))}?",
-                              body=names_summary(pkgs) + "\n\nDeleted app data cannot be recovered.")
+                              body=names_summary(pkgs))
         dlg.set_extra_child(check)
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("remove", "Uninstall")

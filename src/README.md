@@ -21,7 +21,7 @@ in `00_header.py` and the built file is the only thing you run.
 | `30_flatpak_data.py` | read-only `flatpak` calls and their parsers, package and data-size caches |
 | `40_model.py` | `Pkg`, `PkgModel`, `filter_rows`, small text helpers |
 | `50_details.py` | info, permissions, metadata and release-notes parsing, `detail_text` |
-| `60_operations.py` | **changes flatpak state:** `flatpak_op`, `Tx`, `run_transaction` (libflatpak, deletes app data), `run_ops` |
+| `60_operations.py` | **changes flatpak state:** `flatpak_op`, `Tx`, `run_transaction` (libflatpak, trashes app data), `run_ops` |
 | `70_automatic.py` | **runs unattended:** systemd units and timer, GNOME Software pause, `auto_update` |
 | `80_dialogs.py` | `HistoryWindow`, `VersionWindow`, `AutoUpdatesWindow` |
 | `90_main_window.py` | `Win` |

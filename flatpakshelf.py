@@ -888,6 +888,18 @@ def data_dir(p):
     return os.path.expanduser(f"~/.var/app/{p.id}")
 
 
+def trash_app_data(app_ids):
+    errors = []
+    for app_id in app_ids:
+        try:
+            Gio.File.new_for_path(os.path.expanduser(f"~/.var/app/{app_id}")).trash(None)
+        except GLib.Error as e:
+            # no permanent-delete fallback: the data stays put if Trash is unavailable
+            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND):
+                errors.append(e.message)
+    return errors
+
+
 def installation(scope):
     if scope == "user":
         return Flatpak.Installation.new_user(None)
@@ -939,10 +951,9 @@ def run_transaction(tx, report):
     except (GLib.Error, RuntimeError) as e:
         return 1, getattr(e, "message", None) or str(e)
     if tx.delete_data:
-        for ref in tx.refs:
-            if ref.startswith("app/"):
-                shutil.rmtree(os.path.expanduser(f"~/.var/app/{ref.split('/')[1]}"),
-                              ignore_errors=True)
+        errors = trash_app_data(r.split("/")[1] for r in tx.refs if r.startswith("app/"))
+        if errors:
+            return 1, f"Uninstalled, but app data was not moved to Trash: {errors[0]}"
     return 0, ""
 
 
@@ -2214,9 +2225,9 @@ class Win(DetailsMixin, Adw.ApplicationWindow):
         pkgs = [p for p in self.selected() if p.installed]
         if not pkgs:
             return
-        check = Gtk.CheckButton(label="Also delete app data (~/.var/app)")
+        check = Gtk.CheckButton(label="Also move app data (~/.var/app) to Trash")
         dlg = Adw.AlertDialog(heading=f"Uninstall {plural(len(pkgs))}?",
-                              body=names_summary(pkgs) + "\n\nDeleted app data cannot be recovered.")
+                              body=names_summary(pkgs))
         dlg.set_extra_child(check)
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("remove", "Uninstall")
